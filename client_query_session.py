@@ -1,5 +1,5 @@
 """
-Query an existing journal analysis session.
+Query an existing journal analysis session with meta-analysis across all entries.
 
 Usage:
     python client_query_session.py <session_file>
@@ -29,18 +29,17 @@ def main():
     analyzer.load_session(session_file)
 
     print("\n" + "="*60)
-    print("Interactive Journal Query")
+    print("Interactive Meta-Analysis Query")
     print("="*60)
+    print(f"\nAll {len(analyzer.journals)} journal entries are integrated for analysis.")
     print("\nCommands:")
-    print("  list        - List all journals in session")
-    print("  select <n>  - Select a journal by name (partial match OK)")
-    print("  analyses    - Show analyses for current journal")
-    print("  symptoms    - Run symptom extraction on current journal")
-    print("  pain        - Run pain pattern analysis on current journal")
-    print("  summary     - Generate clinical summary for current journal")
-    print("  save        - Save session with any new analyses")
-    print("  quit        - Exit")
-    print("\nOr just type a question to ask about the current journal.\n")
+    print("  list       - List all journals in session")
+    print("  overview   - Generate longitudinal summary across all entries")
+    print("  analyses   - Show all meta-analyses performed")
+    print("  usage      - Show token usage and cost estimate")
+    print("  save       - Save session with any new analyses")
+    print("  quit       - Exit")
+    print("\nOr just type a question to analyze across ALL journal entries.\n")
 
     while True:
         try:
@@ -61,59 +60,33 @@ def main():
         elif command == "list":
             analyzer.list_journals()
 
-        elif command.startswith("select "):
-            journal_name = user_input[7:].strip()
-            try:
-                analyzer.select_journal(journal_name)
-            except ValueError as e:
-                print(f"Error: {e}")
+        elif command == "overview":
+            print("\nGenerating longitudinal summary across all entries...")
+            result = analyzer.generate_longitudinal_summary()
+            print(result.content)
 
         elif command == "analyses":
-            if not analyzer.current_journal:
-                print("No journal selected. Use 'select <name>' first.")
-                continue
-            analyses = analyzer.get_analyses_for_journal()
-            if not analyses:
-                print("No analyses found for this journal.")
+            meta_analyses = [a for a in analyzer.analysis_history
+                           if a.analysis_type in ("meta_analysis", "longitudinal_summary")]
+            if not meta_analyses:
+                print("No meta-analyses performed yet.")
             else:
-                print(f"\nAnalyses for {analyzer.current_journal.filename}:")
-                for i, a in enumerate(analyses, 1):
+                print(f"\nMeta-analyses ({len(meta_analyses)}):")
+                for i, a in enumerate(meta_analyses, 1):
+                    preview = a.content[:100].replace('\n', ' ') + "..."
                     print(f"  {i}. {a.analysis_type} ({a.timestamp.strftime('%Y-%m-%d %H:%M')})")
+                    print(f"     {preview}")
 
-        elif command == "symptoms":
-            if not analyzer.current_journal:
-                print("No journal selected. Use 'select <name>' first.")
-                continue
-            print("\nExtracting symptoms...")
-            result = analyzer.extract_symptoms()
-            print(result.content)
-
-        elif command == "pain":
-            if not analyzer.current_journal:
-                print("No journal selected. Use 'select <name>' first.")
-                continue
-            print("\nAnalyzing pain patterns...")
-            result = analyzer.analyze_pain_patterns()
-            print(result.content)
-
-        elif command == "summary":
-            if not analyzer.current_journal:
-                print("No journal selected. Use 'select <name>' first.")
-                continue
-            print("\nGenerating clinical summary...")
-            result = analyzer.generate_clinical_summary()
-            print(result.content)
+        elif command == "usage":
+            analyzer.print_usage()
 
         elif command == "save":
             analyzer.save_session(session_file)
 
         else:
-            # Treat as a question about the current journal
-            if not analyzer.current_journal:
-                print("No journal selected. Use 'select <name>' first.")
-                continue
-            print("\nThinking...")
-            result = analyzer.ask_question(user_input)
+            # Meta-analyze across all journals
+            print("\nAnalyzing across all journal entries...")
+            result = analyzer.meta_analyze(user_input)
             print(result.content)
 
 

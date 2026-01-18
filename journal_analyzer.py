@@ -94,6 +94,50 @@ Important notes:
         self.journals: dict[str, ExtractedJournal] = {}  # filename -> journal
         self.current_journal: ExtractedJournal | None = None
         self.analysis_history: list[AnalysisResult] = []
+        # Token tracking for cost estimation
+        self.total_input_tokens: int = 0
+        self.total_output_tokens: int = 0
+
+    def get_cost_estimate(self, provider: str = "anthropic") -> dict:
+        """
+        Get estimated cost based on tokens used.
+        
+        Returns dict with input_tokens, output_tokens, and estimated_cost.
+        """
+        # Pricing per million tokens (as of 2024)
+        pricing = {
+            "anthropic": {"input": 3.0, "output": 15.0},  # Claude Sonnet
+            "openai": {"input": 10.0, "output": 30.0},    # GPT-4 Turbo
+            "github": {"input": 0.0, "output": 0.0},      # Free with Copilot
+        }
+        
+        rates = pricing.get(provider, pricing["anthropic"])
+        
+        input_cost = (self.total_input_tokens / 1_000_000) * rates["input"]
+        output_cost = (self.total_output_tokens / 1_000_000) * rates["output"]
+        
+        return {
+            "input_tokens": self.total_input_tokens,
+            "output_tokens": self.total_output_tokens,
+            "total_tokens": self.total_input_tokens + self.total_output_tokens,
+            "estimated_cost_usd": round(input_cost + output_cost, 4),
+            "provider": provider,
+        }
+
+    def print_usage(self):
+        """Print token usage and cost estimate."""
+        stats = self.get_cost_estimate()
+        print(f"\n--- Token Usage ---")
+        print(f"  Input tokens:  {stats['input_tokens']:,}")
+        print(f"  Output tokens: {stats['output_tokens']:,}")
+        print(f"  Total tokens:  {stats['total_tokens']:,}")
+        print(f"  Est. cost (Anthropic): ${stats['estimated_cost_usd']:.4f}")
+
+    def _track_tokens(self, usage: dict | None):
+        """Track token usage from an LLM response."""
+        if usage:
+            self.total_input_tokens += usage.get("input_tokens", 0)
+            self.total_output_tokens += usage.get("output_tokens", 0)
 
     def save_session(self, filepath: str | Path) -> None:
         """
@@ -129,6 +173,8 @@ Important notes:
             "current_journal_filename": self.current_journal.filename if self.current_journal else None,
             "conversation_history": self.conversation_history,
             "analysis_history": [a.to_dict() for a in self.analysis_history],
+            "total_input_tokens": self.total_input_tokens,
+            "total_output_tokens": self.total_output_tokens,
         }
 
         filepath.parent.mkdir(parents=True, exist_ok=True)
@@ -201,6 +247,10 @@ Important notes:
             for a in session_data.get("analysis_history", [])
         ]
 
+        # Restore token counts
+        self.total_input_tokens = session_data.get("total_input_tokens", 0)
+        self.total_output_tokens = session_data.get("total_output_tokens", 0)
+
         print(f"Session loaded from: {filepath}")
         print(f"  Journals: {len(self.journals)}")
         for name in self.journals:
@@ -208,6 +258,8 @@ Important notes:
             print(f"    - {name}{marker}")
         print(f"  Conversation turns: {len(self.conversation_history)}")
         print(f"  Past analyses: {len(self.analysis_history)}")
+        if self.total_input_tokens > 0:
+            print(f"  Tokens used: {self.total_input_tokens + self.total_output_tokens:,}")
 
         return self.journals
 
@@ -321,6 +373,7 @@ Please provide:
 5. **Flags**: Any symptoms requiring urgent attention"""
 
         response = self.llm.complete(prompt, self.MEDICAL_SYSTEM_PROMPT)
+        self._track_tokens(response.usage)
 
         result = AnalysisResult(
             journal_filename=journal.filename,
@@ -368,6 +421,7 @@ Provide a detailed pain analysis:
    - Recommended areas for further investigation"""
 
         response = self.llm.complete(prompt, self.MEDICAL_SYSTEM_PROMPT)
+        self._track_tokens(response.usage)
 
         result = AnalysisResult(
             journal_filename=journal.filename,
@@ -412,6 +466,7 @@ Generate a professional clinical summary including:
 [Key points for clinical decision-making]"""
 
         response = self.llm.complete(prompt, self.MEDICAL_SYSTEM_PROMPT)
+        self._track_tokens(response.usage)
 
         result = AnalysisResult(
             journal_filename=journal.filename,
@@ -453,6 +508,7 @@ I'll now ask questions about this journal."""
 
         # Get response
         response = self.llm.chat(self.conversation_history, self.MEDICAL_SYSTEM_PROMPT)
+        self._track_tokens(response.usage)
 
         # Add response to history
         self.conversation_history.append({"role": "assistant", "content": response.content})
@@ -460,6 +516,139 @@ I'll now ask questions about this journal."""
         result = AnalysisResult(
             journal_filename=journal.filename,
             analysis_type="custom_question",
+            content=response.content,
+            tokens_used=response.usage
+        )
+        self.analysis_history.append(result)
+        return result
+
+    def get_combined_journal_text(self) -> str:
+        """Combine all journal entries into a single text for meta-analysis."""
+        if not self.journals:
+            raise ValueError("No journals loaded.")
+
+        sections = []
+        for filename in sorted(self.journals.keys()):
+            journal = self.journals[filename]
+            sections.append(f"=== JOURNAL: {filename} ===\n{journal.raw_text}")
+
+        return "\n\n".join(sections)
+
+    def meta_analyze(self, question: str) -> AnalysisResult:
+        """
+        Ask a question across ALL journal entries.
+
+        Use this for longitudinal analysis, pattern recognition across time,
+        and integrating information from multiple entries.
+
+        Args:
+            question: Question to ask about all journals combined
+
+        Returns:
+            AnalysisResult with meta-analysis
+        """
+        if not self.journals:
+            raise ValueError("No journals loaded.")
+
+        combined_text = self.get_combined_journal_text()
+
+        # Build context message if this is first meta-analysis question
+        if not self.conversation_history:
+            context_msg = f"""I'm going to share multiple patient journal entries spanning different dates.
+Please analyze them as a complete medical history, looking for patterns, progression,
+and connections across entries.
+
+{combined_text}
+
+---
+I'll now ask questions about this complete journal history."""
+            self.conversation_history.append({"role": "user", "content": context_msg})
+            self.conversation_history.append({
+                "role": "assistant",
+                "content": f"I've reviewed all {len(self.journals)} journal entries. I can see the progression over time. Please ask your questions about the complete medical history."
+            })
+
+        # Add the new question
+        self.conversation_history.append({"role": "user", "content": question})
+
+        # Get response
+        response = self.llm.chat(self.conversation_history, self.MEDICAL_SYSTEM_PROMPT)
+        self._track_tokens(response.usage)
+
+        # Add response to history
+        self.conversation_history.append({"role": "assistant", "content": response.content})
+
+        result = AnalysisResult(
+            journal_filename="[ALL JOURNALS]",
+            analysis_type="meta_analysis",
+            content=response.content,
+            tokens_used=response.usage
+        )
+        self.analysis_history.append(result)
+        return result
+
+    def generate_longitudinal_summary(self) -> AnalysisResult:
+        """
+        Generate a comprehensive summary across all journal entries.
+
+        Analyzes patterns, progression, and key findings across the entire history.
+        """
+        if not self.journals:
+            raise ValueError("No journals loaded.")
+
+        combined_text = self.get_combined_journal_text()
+
+        prompt = f"""Analyze these patient journal entries as a complete medical history.
+
+{combined_text}
+
+Generate a comprehensive longitudinal analysis:
+
+**OVERVIEW**:
+- Date range covered
+- Number of entries analyzed
+- Primary health concerns identified
+
+**SYMPTOM PROGRESSION**:
+- How symptoms have evolved over time
+- New symptoms that emerged
+- Symptoms that resolved or improved
+
+**PAIN PATTERN ANALYSIS**:
+- Locations and how they've changed
+- Intensity trends over time
+- Identified triggers and relieving factors
+
+**KEY PATTERNS IDENTIFIED**:
+- Correlations between symptoms
+- Temporal patterns (time of day, week, activities)
+- Potential cause-effect relationships
+
+**TREATMENT RESPONSE**:
+- Medications/treatments mentioned
+- Their apparent effectiveness
+- Side effects noted
+
+**DIFFERENTIAL DIAGNOSIS CONSIDERATIONS**:
+- Conditions consistent with the pattern
+- Conditions that should be ruled out
+- Rationale for each
+
+**RECOMMENDATIONS**:
+- Suggested diagnostic workup
+- Areas needing clarification
+- Questions for healthcare provider
+
+**SUMMARY FOR PROVIDER**:
+- Key points for clinical decision-making
+- Urgent concerns if any"""
+
+        response = self.llm.complete(prompt, self.MEDICAL_SYSTEM_PROMPT)
+        self._track_tokens(response.usage)
+
+        result = AnalysisResult(
+            journal_filename="[ALL JOURNALS]",
+            analysis_type="longitudinal_summary",
             content=response.content,
             tokens_used=response.usage
         )

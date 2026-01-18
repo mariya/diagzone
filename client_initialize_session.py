@@ -3,7 +3,7 @@ from journal_analyzer import JournalAnalyzer
 
 # Configuration
 JOURNALS_DIR = "/home/mariya/Data/diagzone/Journals 202306/Key (to print)"
-SESSION_FILE = "sessions/journals-202306.session.json"
+SESSION_FILE = "/home/mariya/Data/diagzone/sessions/journals.session.json"
 
 # Initialize analyzer with GitHub Models (free with Copilot!)
 analyzer = JournalAnalyzer(llm_provider="github")
