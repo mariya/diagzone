@@ -4,9 +4,10 @@ Journal Analyzer - Process medical journals and query LLM for insights
 This is the main orchestrator that combines PDF extraction with LLM analysis.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from datetime import datetime
+import json
 
 from pdf_processor import PDFProcessor, ExtractedJournal
 from llm_client import create_llm_client, BaseLLMClient, LLMResponse
@@ -20,6 +21,27 @@ class AnalysisResult:
     content: str
     timestamp: datetime = field(default_factory=datetime.now)
     tokens_used: dict | None = None
+
+    def to_dict(self) -> dict:
+        """Convert to dictionary for JSON serialization"""
+        return {
+            "journal_filename": self.journal_filename,
+            "analysis_type": self.analysis_type,
+            "content": self.content,
+            "timestamp": self.timestamp.isoformat(),
+            "tokens_used": self.tokens_used
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "AnalysisResult":
+        """Create from dictionary"""
+        return cls(
+            journal_filename=data["journal_filename"],
+            analysis_type=data["analysis_type"],
+            content=data["content"],
+            timestamp=datetime.fromisoformat(data["timestamp"]),
+            tokens_used=data.get("tokens_used")
+        )
 
 
 class JournalAnalyzer:
@@ -68,11 +90,141 @@ Important notes:
 
         # Store conversation history for follow-up questions
         self.conversation_history: list[dict] = []
+        # Support multiple journals per session
+        self.journals: dict[str, ExtractedJournal] = {}  # filename -> journal
         self.current_journal: ExtractedJournal | None = None
+        self.analysis_history: list[AnalysisResult] = []
+
+    def save_session(self, filepath: str | Path) -> None:
+        """
+        Save the current session to a JSON file.
+
+        Saves:
+        - All loaded journals
+        - Current journal selection
+        - Conversation history
+        - All analysis results from this session
+
+        Args:
+            filepath: Path to save the session file
+        """
+        filepath = Path(filepath)
+
+        if not self.journals:
+            raise ValueError("No journals loaded. Nothing to save.")
+
+        # Serialize all journals
+        journals_data = {}
+        for filename, journal in self.journals.items():
+            journals_data[filename] = {
+                "filename": journal.filename,
+                "raw_text": journal.raw_text,
+                "pages": journal.pages,
+                "metadata": journal.metadata,
+            }
+
+        session_data = {
+            "saved_at": datetime.now().isoformat(),
+            "journals": journals_data,
+            "current_journal_filename": self.current_journal.filename if self.current_journal else None,
+            "conversation_history": self.conversation_history,
+            "analysis_history": [a.to_dict() for a in self.analysis_history],
+        }
+
+        filepath.parent.mkdir(parents=True, exist_ok=True)
+        with open(filepath, "w", encoding="utf-8") as f:
+            json.dump(session_data, f, indent=2, ensure_ascii=False)
+
+        print(f"Session saved to: {filepath}")
+        print(f"  Journals: {len(self.journals)}")
+        print(f"  Analyses: {len(self.analysis_history)}")
+
+    def load_session(self, filepath: str | Path) -> dict[str, ExtractedJournal]:
+        """
+        Load a previously saved session.
+
+        Restores:
+        - All journals
+        - Current journal selection
+        - Conversation history (for follow-up questions)
+        - Analysis history
+
+        Args:
+            filepath: Path to the session file
+
+        Returns:
+            Dictionary of all restored journals
+        """
+        filepath = Path(filepath)
+
+        if not filepath.exists():
+            raise FileNotFoundError(f"Session file not found: {filepath}")
+
+        with open(filepath, "r", encoding="utf-8") as f:
+            session_data = json.load(f)
+
+        # Handle both old (single journal) and new (multiple journals) format
+        if "journals" in session_data:
+            # New format: multiple journals
+            self.journals = {}
+            for filename, journal_data in session_data["journals"].items():
+                self.journals[filename] = ExtractedJournal(
+                    filename=journal_data["filename"],
+                    raw_text=journal_data["raw_text"],
+                    pages=journal_data["pages"],
+                    metadata=journal_data.get("metadata", {}),
+                )
+            # Restore current journal selection
+            current_filename = session_data.get("current_journal_filename")
+            if current_filename and current_filename in self.journals:
+                self.current_journal = self.journals[current_filename]
+            elif self.journals:
+                self.current_journal = list(self.journals.values())[-1]
+        else:
+            # Old format: single journal (backward compatibility)
+            journal_data = session_data["journal"]
+            journal = ExtractedJournal(
+                filename=journal_data["filename"],
+                raw_text=journal_data["raw_text"],
+                pages=journal_data["pages"],
+                metadata=journal_data.get("metadata", {}),
+            )
+            self.journals = {journal.filename: journal}
+            self.current_journal = journal
+
+        # Restore conversation history
+        self.conversation_history = session_data.get("conversation_history", [])
+
+        # Restore analysis history
+        self.analysis_history = [
+            AnalysisResult.from_dict(a)
+            for a in session_data.get("analysis_history", [])
+        ]
+
+        print(f"Session loaded from: {filepath}")
+        print(f"  Journals: {len(self.journals)}")
+        for name in self.journals:
+            marker = " (current)" if self.current_journal and name == self.current_journal.filename else ""
+            print(f"    - {name}{marker}")
+        print(f"  Conversation turns: {len(self.conversation_history)}")
+        print(f"  Past analyses: {len(self.analysis_history)}")
+
+        return self.journals
+
+    def list_sessions(self, directory: str | Path = ".") -> list[Path]:
+        """List all session files in a directory."""
+        directory = Path(directory)
+        sessions = sorted(directory.glob("*.session.json"))
+        for s in sessions:
+            print(f"  {s.name}")
+        return sessions
 
     def load_journal(self, pdf_path: str | Path) -> ExtractedJournal:
         """
         Load and extract text from a journal PDF.
+
+        Adds the journal to the session (doesn't replace existing journals).
+        Sets it as the current journal for analysis.
 
         Args:
             pdf_path: Path to the PDF file
@@ -80,10 +232,55 @@ Important notes:
         Returns:
             ExtractedJournal object
         """
-        self.current_journal = self.pdf_processor.extract_from_file(pdf_path)
-        self.conversation_history = []  # Reset conversation for new journal
-        print(f"Loaded: {self.current_journal.filename}")
-        print(f"  Pages: {self.current_journal.page_count}")
+        journal = self.pdf_processor.extract_from_file(pdf_path)
+        self.journals[journal.filename] = journal
+        self.current_journal = journal
+        print(f"Loaded: {journal.filename}")
+        print(f"  Pages: {journal.page_count}")
+        print(f"  Total journals in session: {len(self.journals)}")
+        return journal
+
+    def select_journal(self, filename: str) -> ExtractedJournal:
+        """
+        Select a journal by filename to set as current.
+
+        Args:
+            filename: The filename of the journal to select
+
+        Returns:
+            The selected journal
+        """
+        # Try exact match first
+        if filename in self.journals:
+            self.current_journal = self.journals[filename]
+            print(f"Selected: {filename}")
+            return self.current_journal
+
+        # Try partial match
+        matches = [f for f in self.journals if filename in f]
+        if len(matches) == 1:
+            self.current_journal = self.journals[matches[0]]
+            print(f"Selected: {matches[0]}")
+            return self.current_journal
+        elif len(matches) > 1:
+            raise ValueError(f"Ambiguous filename '{filename}'. Matches: {matches}")
+        else:
+            raise ValueError(f"Journal not found: {filename}. Available: {list(self.journals.keys())}")
+
+    def list_journals(self) -> list[str]:
+        """List all journals in the current session."""
+        print(f"Journals in session ({len(self.journals)}):")
+        for name, journal in self.journals.items():
+            marker = " (current)" if self.current_journal and name == self.current_journal.filename else ""
+            print(f"  - {name}{marker} ({journal.page_count} pages, {journal.word_count} words)")
+        return list(self.journals.keys())
+
+    def get_analyses_for_journal(self, filename: str | None = None) -> list[AnalysisResult]:
+        """Get all analyses for a specific journal."""
+        filename = filename or (self.current_journal.filename if self.current_journal else None)
+        if not filename:
+            raise ValueError("No journal specified and no current journal set.")
+        return [a for a in self.analysis_history if a.journal_filename == filename]
         print(f"  Words: {self.current_journal.word_count}")
         return self.current_journal
 
@@ -125,12 +322,14 @@ Please provide:
 
         response = self.llm.complete(prompt, self.MEDICAL_SYSTEM_PROMPT)
 
-        return AnalysisResult(
+        result = AnalysisResult(
             journal_filename=journal.filename,
             analysis_type="symptom_extraction",
             content=response.content,
             tokens_used=response.usage
         )
+        self.analysis_history.append(result)
+        return result
 
     def analyze_pain_patterns(self, journal: ExtractedJournal | None = None) -> AnalysisResult:
         """
@@ -170,12 +369,14 @@ Provide a detailed pain analysis:
 
         response = self.llm.complete(prompt, self.MEDICAL_SYSTEM_PROMPT)
 
-        return AnalysisResult(
+        result = AnalysisResult(
             journal_filename=journal.filename,
             analysis_type="pain_pattern_analysis",
             content=response.content,
             tokens_used=response.usage
         )
+        self.analysis_history.append(result)
+        return result
 
     def generate_clinical_summary(self, journal: ExtractedJournal | None = None) -> AnalysisResult:
         """
@@ -212,12 +413,14 @@ Generate a professional clinical summary including:
 
         response = self.llm.complete(prompt, self.MEDICAL_SYSTEM_PROMPT)
 
-        return AnalysisResult(
+        result = AnalysisResult(
             journal_filename=journal.filename,
             analysis_type="clinical_summary",
             content=response.content,
             tokens_used=response.usage
         )
+        self.analysis_history.append(result)
+        return result
 
     def ask_question(self, question: str, journal: ExtractedJournal | None = None) -> AnalysisResult:
         """
@@ -254,12 +457,14 @@ I'll now ask questions about this journal."""
         # Add response to history
         self.conversation_history.append({"role": "assistant", "content": response.content})
 
-        return AnalysisResult(
+        result = AnalysisResult(
             journal_filename=journal.filename,
             analysis_type="custom_question",
             content=response.content,
             tokens_used=response.usage
         )
+        self.analysis_history.append(result)
+        return result
 
     def batch_analyze(self, pdf_directory: str | Path) -> list[AnalysisResult]:
         """
