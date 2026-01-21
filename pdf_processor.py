@@ -197,3 +197,73 @@ def extract_pdf(pdf_path: str, use_pdfplumber: bool = False) -> ExtractedJournal
     """
     processor = PDFProcessor(use_pdfplumber=use_pdfplumber)
     return processor.extract_from_file(pdf_path)
+
+
+def extract_directory_to_text_file(
+    pdf_directory: str | Path,
+    output_path: str | Path,
+    delimiter: str = "\n\n" + "="*80 + "\n",
+    use_pdfplumber: bool = False
+) -> Path:
+    """
+    Extract all PDFs from a directory and combine into a single text file.
+
+    Args:
+        pdf_directory: Directory containing PDF files
+        output_path: Path for the output text file
+        delimiter: Separator between journal entries
+        use_pdfplumber: Use pdfplumber for complex layouts
+
+    Returns:
+        Path to the created text file
+    """
+    pdf_directory = Path(pdf_directory)
+    output_path = Path(output_path)
+
+    # Ensure output directory exists
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    processor = PDFProcessor(use_pdfplumber=use_pdfplumber)
+    pdf_files = sorted(pdf_directory.glob("*.pdf"))
+
+    if not pdf_files:
+        raise ValueError(f"No PDF files found in {pdf_directory}")
+
+    print(f"Found {len(pdf_files)} PDF files in {pdf_directory}")
+
+    sections = []
+    for pdf_file in pdf_files:
+        try:
+            journal = processor.extract_from_file(pdf_file)
+            # Create a header with the filename
+            section = f"JOURNAL ENTRY: {journal.filename}\n"
+            section += f"Pages: {journal.page_count} | Words: {journal.word_count}\n"
+            section += "-" * 40 + "\n\n"
+            section += journal.raw_text
+            sections.append(section)
+            print(f"  ✓ {pdf_file.name} ({journal.page_count} pages, {journal.word_count} words)")
+        except Exception as e:
+            print(f"  ✗ {pdf_file.name}: {e}")
+
+    # Combine all sections
+    combined_text = delimiter.join(sections)
+
+    # Add header with metadata
+    header = f"""COMBINED MEDICAL JOURNAL ENTRIES
+Generated: {datetime.now().isoformat()}
+Source Directory: {pdf_directory}
+Total Entries: {len(sections)}
+{"="*80}
+
+"""
+    full_text = header + combined_text
+
+    # Write to file
+    with open(output_path, "w", encoding="utf-8") as f:
+        f.write(full_text)
+
+    print(f"\nCombined text saved to: {output_path}")
+    print(f"  Total entries: {len(sections)}")
+    print(f"  Total characters: {len(full_text):,}")
+
+    return output_path

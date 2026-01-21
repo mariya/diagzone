@@ -1,45 +1,47 @@
 """
-Query an existing journal analysis session with meta-analysis across all entries.
+Query a combined journal text file with LLM analysis.
 
 Usage:
-    python client_query_session.py <session_file>
-    python client_query_session.py sessions/journals-202306.session.json
+    python client_query_session.py <text_file>
+    python client_query_session.py /path/to/journals-combined.txt
+
+The text file should be created by client_initialize_session.py
 """
 
 import sys
 from pathlib import Path
-from journal_analyzer import JournalAnalyzer
+from text_analyzer import TextAnalyzer
 
 
 def main():
-    # Get session file from command line or use default
+    # Get text file from command line or use default
     if len(sys.argv) > 1:
-        session_file = sys.argv[1]
+        text_file = sys.argv[1]
     else:
-        # Default session file
-        session_file = "sessions/journals-202306.session.json"
+        # Default path
+        text_file = "/home/mariya/Data/diagzone/extracted/journals-202306-combined.txt"
 
-    if not Path(session_file).exists():
-        print(f"Session file not found: {session_file}")
-        print("\nUsage: python client_query_session.py <session_file>")
+    text_path = Path(text_file)
+
+    if not text_path.exists():
+        print(f"Text file not found: {text_file}")
+        print("\nUsage: python client_query_session.py <text_file>")
+        print("\nFirst run client_initialize_session.py to extract PDFs to text.")
         sys.exit(1)
 
-    # Initialize analyzer and load session
-    analyzer = JournalAnalyzer(llm_provider="github")
-    analyzer.load_session(session_file)
+    # Initialize analyzer
+    analyzer = TextAnalyzer(llm_provider="github")
+    analyzer.load_text_file(text_path)
 
-    print("\n" + "="*60)
-    print("Interactive Meta-Analysis Query")
-    print("="*60)
-    print(f"\nAll {len(analyzer.journals)} journal entries are integrated for analysis.")
+    print("\n" + "=" * 60)
+    print("Journal Analysis - Interactive Query")
+    print("=" * 60)
     print("\nCommands:")
-    print("  list       - List all journals in session")
-    print("  overview   - Generate longitudinal summary across all entries")
-    print("  analyses   - Show all meta-analyses performed")
-    print("  usage      - Show token usage and cost estimate")
-    print("  save       - Save session with any new analyses")
-    print("  quit       - Exit")
-    print("\nOr just type a question to analyze across ALL journal entries.\n")
+    print("  analyze  - Run full longitudinal analysis")
+    print("  usage    - Show token usage and cost estimate")
+    print("  save     - Save session to file")
+    print("  quit     - Exit")
+    print("\nOr just type a question to ask about the journal entries.\n")
 
     while True:
         try:
@@ -57,37 +59,32 @@ def main():
             print("Goodbye!")
             break
 
-        elif command == "list":
-            analyzer.list_journals()
-
-        elif command == "overview":
-            print("\nGenerating longitudinal summary across all entries...")
-            result = analyzer.generate_longitudinal_summary()
-            print(result.content)
-
-        elif command == "analyses":
-            meta_analyses = [a for a in analyzer.analysis_history
-                           if a.analysis_type in ("meta_analysis", "longitudinal_summary")]
-            if not meta_analyses:
-                print("No meta-analyses performed yet.")
-            else:
-                print(f"\nMeta-analyses ({len(meta_analyses)}):")
-                for i, a in enumerate(meta_analyses, 1):
-                    preview = a.content[:100].replace('\n', ' ') + "..."
-                    print(f"  {i}. {a.analysis_type} ({a.timestamp.strftime('%Y-%m-%d %H:%M')})")
-                    print(f"     {preview}")
+        elif command == "analyze":
+            print("\nRunning longitudinal analysis (this may take a moment)...")
+            result = analyzer.analyze_longitudinal()
+            print("\n" + result.content)
 
         elif command == "usage":
             analyzer.print_usage()
 
         elif command == "save":
-            analyzer.save_session(session_file)
+            session_path = text_path.with_suffix(".session.json")
+            analyzer.save_session(session_path)
+
+        elif command == "history":
+            if not analyzer.analysis_history:
+                print("No analyses performed yet.")
+            else:
+                print(f"\nAnalysis history ({len(analyzer.analysis_history)}):")
+                for i, a in enumerate(analyzer.analysis_history, 1):
+                    preview = a.content[:80].replace('\n', ' ') + "..."
+                    print(f"  {i}. {a.analysis_type} ({a.timestamp.strftime('%H:%M')})")
 
         else:
-            # Meta-analyze across all journals
-            print("\nAnalyzing across all journal entries...")
-            result = analyzer.meta_analyze(user_input)
-            print(result.content)
+            # Ask a question
+            print("\nAnalyzing...")
+            result = analyzer.ask(user_input)
+            print("\n" + result.content)
 
 
 if __name__ == "__main__":
