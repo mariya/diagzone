@@ -80,14 +80,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-                    print(f"  {i}. {a.analysis_type} ({a.timestamp.strftime('%H:%M')})")
-
-        else:
-            # Ask a question
-            print("\nAnalyzing...")
-            result = analyzer.ask(user_input)
-            print("\n" + result.content)
-
-
-if __name__ == "__main__":
-    main()
