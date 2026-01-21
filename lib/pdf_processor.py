@@ -38,17 +38,20 @@ class PDFProcessor:
     """
     Extract text from PDF files using multiple strategies.
 
-    Uses pypdf for standard PDFs and pdfplumber for complex layouts.
+    Uses pypdf for standard PDFs, pdfplumber for complex layouts,
+    and OCR for scanned/image-based PDFs.
     """
 
-    def __init__(self, use_pdfplumber: bool = False):
+    def __init__(self, use_pdfplumber: bool = False, use_ocr: bool = False):
         """
         Initialize the processor.
 
         Args:
             use_pdfplumber: Use pdfplumber instead of pypdf (better for tables/complex layouts)
+            use_ocr: Use OCR for scanned PDFs (requires pdf2image and pytesseract)
         """
         self.use_pdfplumber = use_pdfplumber
+        self.use_ocr = use_ocr
 
     def extract_from_file(self, pdf_path: str | Path) -> ExtractedJournal:
         """
@@ -68,7 +71,9 @@ class PDFProcessor:
         if not pdf_path.suffix.lower() == ".pdf":
             raise ValueError(f"Not a PDF file: {pdf_path}")
 
-        if self.use_pdfplumber:
+        if self.use_ocr:
+            pages, metadata = self._extract_with_ocr(pdf_path)
+        elif self.use_pdfplumber:
             pages, metadata = self._extract_with_pdfplumber(pdf_path)
         else:
             pages, metadata = self._extract_with_pypdf(pdf_path)
@@ -158,6 +163,39 @@ class PDFProcessor:
 
         return pages, metadata
 
+    def _extract_with_ocr(self, pdf_path: Path) -> tuple[list[str], dict]:
+        """Extract using OCR (for scanned PDFs with images instead of text)"""
+        try:
+            from pdf2image import convert_from_path
+            import pytesseract
+        except ImportError:
+            raise ImportError(
+                "OCR requires pdf2image and pytesseract. Install with:\n"
+                "  pip install pdf2image pytesseract\n"
+                "Also install system dependencies:\n"
+                "  sudo apt install tesseract-ocr poppler-utils"
+            )
+
+        # Convert PDF pages to images
+        print(f"  Converting PDF to images...")
+        images = convert_from_path(pdf_path, dpi=300)
+
+        pages = []
+        for i, image in enumerate(images, 1):
+            print(f"  OCR page {i}/{len(images)}...")
+            # Run OCR on each page image
+            text = pytesseract.image_to_string(image, lang='eng')
+            pages.append(text)
+
+        # Basic metadata from filename
+        metadata = {
+            "extraction_method": "ocr",
+            "ocr_engine": "tesseract",
+            "page_count": len(pages)
+        }
+
+        return pages, metadata
+
     def _format_table(self, table: list[list]) -> str:
         """Format extracted table as text"""
         if not table:
@@ -184,18 +222,19 @@ class PDFProcessor:
 
 
 # Convenience function
-def extract_pdf(pdf_path: str, use_pdfplumber: bool = False) -> ExtractedJournal:
+def extract_pdf(pdf_path: str, use_pdfplumber: bool = False, use_ocr: bool = False) -> ExtractedJournal:
     """
     Quick extraction from a single PDF.
 
     Args:
         pdf_path: Path to PDF file
         use_pdfplumber: Use pdfplumber for complex layouts
+        use_ocr: Use OCR for scanned PDFs
 
     Returns:
         ExtractedJournal object
     """
-    processor = PDFProcessor(use_pdfplumber=use_pdfplumber)
+    processor = PDFProcessor(use_pdfplumber=use_pdfplumber, use_ocr=use_ocr)
     return processor.extract_from_file(pdf_path)
 
 
@@ -203,7 +242,8 @@ def extract_directory_to_text_file(
     pdf_directory: str | Path,
     output_path: str | Path,
     delimiter: str = "\n\n" + "="*80 + "\n",
-    use_pdfplumber: bool = False
+    use_pdfplumber: bool = False,
+    use_ocr: bool = False
 ) -> Path:
     """
     Extract all PDFs from a directory and combine into a single text file.
@@ -213,6 +253,7 @@ def extract_directory_to_text_file(
         output_path: Path for the output text file
         delimiter: Separator between journal entries
         use_pdfplumber: Use pdfplumber for complex layouts
+        use_ocr: Use OCR for scanned PDFs (slower but works with image-based PDFs)
 
     Returns:
         Path to the created text file
@@ -223,7 +264,7 @@ def extract_directory_to_text_file(
     # Ensure output directory exists
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    processor = PDFProcessor(use_pdfplumber=use_pdfplumber)
+    processor = PDFProcessor(use_pdfplumber=use_pdfplumber, use_ocr=use_ocr)
     pdf_files = sorted(pdf_directory.glob("*.pdf"))
 
     if not pdf_files:
