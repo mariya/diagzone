@@ -10,7 +10,7 @@ The text file should be created by client_initialize_session.py
 
 import sys
 from pathlib import Path
-from text_analyzer import TextAnalyzer
+from lib import TextAnalyzer
 
 
 def main():
