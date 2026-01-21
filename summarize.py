@@ -1,12 +1,12 @@
 """
-Summarize journal entries with LLM.
+Summarize medical journal entries with LLM.
 
 Usage:
-    python summarize.py <text_file>
-    python summarize.py /path/to/journals-combined.txt
+    python summarize.py <input_dir> [output_dir]
+    python summarize.py /path/to/extracted/journals
+    python summarize.py /path/to/extracted/journals /path/to/summaries
 
-The text file should be created by extract_journals.py.
-Output will be saved as <input_filename>.summary.txt in the same directory.
+Processes each .txt file in the input directory and creates a .md summary.
 """
 
 import sys
@@ -14,68 +14,81 @@ from pathlib import Path
 from lib import TextAnalyzer
 
 
-SUMMARY_PROMPT = """In the attached document you will find medical journal entries.
-Sort the journal entries by date ascending then for each entry, show me the date
-followed by bullet points in English for the most salient points. Format as plaintext."""
+SUMMARY_PROMPT = """Formatted as markdown, show the following information from the attached medical journal file.
+As the header, use the date and time followed by healthcare provider if available.
+Then list bullet points with most salient information (no nested lists). In English.
+Do not show patient name and personal number. Max 5 bullet points, most important first.
+If there is an absolutely essential additional detail to include, add a "Note:" section at the end.
+"""
+
+# Default paths
+DEFAULT_INPUT_DIR = "/home/mariya/Data/diagzone/extracted"
+DEFAULT_OUTPUT_DIR = "/home/mariya/Data/diagzone/summaries"
 
 
 def main():
-    # Get text file from command line or use default
-    if len(sys.argv) > 1:
-        text_file = sys.argv[1]
-    else:
-        # Default path
-        text_file = "/home/mariya/Data/diagzone/extracted/journals-202306-combined.txt"
+    # Parse command line arguments
+    args = [a for a in sys.argv[1:] if not a.startswith('--')]
 
-    text_path = Path(text_file)
+    input_dir = Path(args[0]) if len(args) > 0 else Path(DEFAULT_INPUT_DIR)
+    output_dir = Path(args[1]) if len(args) > 1 else Path(DEFAULT_OUTPUT_DIR)
 
-    if not text_path.exists():
-        print(f"Text file not found: {text_file}")
-        print("\nUsage: python summarize.py <text_file>")
-        print("\nFirst run extract_journals.py to extract PDFs to text.")
+    if not input_dir.is_dir():
+        print(f"Input directory not found: {input_dir}")
+        print("\nUsage: python summarize.py <input_dir> [output_dir]")
         sys.exit(1)
 
-    # Output path - same directory, .summary.txt suffix
-    output_path = text_path.with_suffix(".summary.txt")
+    # Create output directory
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Find all text files
+    text_files = sorted(input_dir.glob("*.txt"))
+    if not text_files:
+        print(f"No .txt files found in {input_dir}")
+        sys.exit(1)
 
     print("=" * 60)
     print("Journal Summarizer")
     print("=" * 60)
-    print(f"\nInput:  {text_path}")
-    print(f"Output: {output_path}")
+    print(f"\nInput:  {input_dir}")
+    print(f"Output: {output_dir}")
+    print(f"Files:  {len(text_files)}")
 
-    # Initialize analyzer
-    print("\nInitializing LLM...")
+    # Initialize analyzer once
+    print("\nInitializing LLM (Claude Opus 4.5)...")
     analyzer = TextAnalyzer(llm_provider="anthropic", llm_model="claude-opus-4-20250514")
-    analyzer.load_text_file(text_path)
 
-    print(f"Loaded {len(analyzer.text_content):,} characters")
-    print("\nSending to LLM for summarization (this may take a moment)...")
+    processed = 0
+    for i, text_file in enumerate(text_files, 1):
+        print(f"\n[{i}/{len(text_files)}] {text_file.name}")
 
-    # Run the summary
-    result = analyzer.ask(SUMMARY_PROMPT)
+        try:
+            # Load the journal entry
+            analyzer.load_text_file(text_file)
+            # Clear conversation history for fresh context
+            analyzer.conversation_history = []
 
-    # Save to file
-    with open(output_path, "w", encoding="utf-8") as f:
-        f.write(f"MEDICAL JOURNAL SUMMARY\n")
-        f.write(f"Source: {text_path.name}\n")
-        f.write(f"Generated: {Path(__file__).stat().st_mtime}\n")
-        f.write("=" * 60 + "\n\n")
-        f.write(result.content)
+            # Get summary from LLM
+            result = analyzer.ask(SUMMARY_PROMPT)
+
+            # Save as markdown
+            output_path = output_dir / f"{text_file.stem}.md"
+            with open(output_path, "w", encoding="utf-8") as f:
+                f.write(result.content)
+
+            print(f"  → {output_path.name}")
+            processed += 1
+
+        except Exception as e:
+            print(f"  ✗ Error: {e}")
 
     print("\n" + "=" * 60)
-    print("Summary complete!")
+    print(f"Complete! {processed}/{len(text_files)} files summarized")
     print("=" * 60)
-    print(f"\nSaved to: {output_path}")
+    print(f"\nOutput directory: {output_dir}")
 
-    # Show usage
+    # Show total usage
     analyzer.print_usage()
-
-    # Also print summary to console
-    print("\n" + "-" * 60)
-    print("SUMMARY:")
-    print("-" * 60)
-    print(result.content)
 
 
 if __name__ == "__main__":
