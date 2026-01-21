@@ -1,11 +1,11 @@
 """
-Query a combined journal text file with LLM analysis.
+Analyze combined journal text file with LLM.
 
 Usage:
-    python client_query_session.py <text_file>
-    python client_query_session.py /path/to/journals-combined.txt
+    python analyze.py <text_file>
+    python analyze.py /path/to/journals-combined.txt
 
-The text file should be created by client_initialize_session.py
+The text file should be created by extract_journals.py
 """
 
 import sys
@@ -25,8 +25,8 @@ def main():
 
     if not text_path.exists():
         print(f"Text file not found: {text_file}")
-        print("\nUsage: python client_query_session.py <text_file>")
-        print("\nFirst run client_initialize_session.py to extract PDFs to text.")
+        print("\nUsage: python analyze.py <text_file>")
+        print("\nFirst run extract_journals.py to extract PDFs to text.")
         sys.exit(1)
 
     # Initialize analyzer

@@ -1,12 +1,12 @@
 """
-Initialize a session by extracting all PDFs to a single text file.
+Extract all PDFs from a directory into a single combined text file.
 
 Usage:
-    python client_initialize_session.py
+    python extract_journals.py
 """
 
 from pathlib import Path
-from lib import extract_directory_to_text_file                                                                                                  
+from lib import extract_directory_to_text_file
 
 # =============================================================================
 # Configuration - Update these paths for your setup
@@ -39,8 +39,8 @@ def main():
     print("Extraction complete!")
     print("=" * 60)
     print(f"\nNext steps:")
-    print(f"  1. Run the query client:")
-    print(f"     python client_query_session.py {result_path}")
+    print(f"  1. Run the analyzer:")
+    print(f"     python analyze.py {result_path}")
     print(f"\n  2. Or use in Python:")
     print(f"     from lib import TextAnalyzer")
     print(f"     analyzer = TextAnalyzer(llm_provider='github')")
