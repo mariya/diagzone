@@ -163,7 +163,7 @@ class PDFProcessor:
 
         return pages, metadata
 
-    def _extract_with_ocr(self, pdf_path: Path) -> tuple[list[str], dict]:
+    def _extract_with_ocr(self, pdf_path: Path, lang: str = "swe+eng") -> tuple[list[str], dict]:
         """Extract using OCR (for scanned PDFs with images instead of text)"""
         try:
             from pdf2image import convert_from_path
@@ -173,7 +173,7 @@ class PDFProcessor:
                 "OCR requires pdf2image and pytesseract. Install with:\n"
                 "  pip install pdf2image pytesseract\n"
                 "Also install system dependencies:\n"
-                "  sudo apt install tesseract-ocr poppler-utils"
+                "  sudo apt install tesseract-ocr tesseract-ocr-swe poppler-utils"
             )
 
         # Convert PDF pages to images
@@ -183,8 +183,8 @@ class PDFProcessor:
         pages = []
         for i, image in enumerate(images, 1):
             print(f"  OCR page {i}/{len(images)}...")
-            # Run OCR on each page image
-            text = pytesseract.image_to_string(image, lang='eng')
+            # Run OCR on each page image (Swedish + English for medical terms)
+            text = pytesseract.image_to_string(image, lang=lang)
             pages.append(text)
 
         # Basic metadata from filename
