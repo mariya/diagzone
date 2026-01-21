@@ -46,7 +46,7 @@ def main():
 
     # Initialize analyzer
     print("\nInitializing LLM...")
-    analyzer = TextAnalyzer(llm_provider="anthropic")
+    analyzer = TextAnalyzer(llm_provider="anthropic", llm_model="claude-opus-4-20250514")
     analyzer.load_text_file(text_path)
 
     print(f"Loaded {len(analyzer.text_content):,} characters")
