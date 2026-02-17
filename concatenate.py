@@ -54,8 +54,8 @@ def main():
         except Exception as e:
             print(f"  ✗ {file.name}: {e}")
 
-    # Join with two newlines
-    combined = "\n\n".join(contents)
+    # Join with two newlines and some asterisks for separation
+    combined = "\n\n*****\n\n".join(contents)
 
     # Write output
     output_file.parent.mkdir(parents=True, exist_ok=True)
