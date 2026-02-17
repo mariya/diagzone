@@ -6,15 +6,15 @@ Usage:
     python concatenate.py /path/to/summaries
     python concatenate.py /path/to/summaries /path/to/combined.md
 
-Reads all .md files, sorts by filename (date ascending), and concatenates.
+Reads all .md and .txt files, sorts by filename (date ascending), and concatenates.
 """
 
 import sys
 from pathlib import Path
 
 # Default paths
-DEFAULT_INPUT_DIR = "/home/mariya/Data/diagzone/summaries"
-DEFAULT_OUTPUT_FILE = "/home/mariya/Data/diagzone/combined_summaries.md"
+DEFAULT_INPUT_DIR = "/home/mariya/Data/diagzone/extracted"
+DEFAULT_OUTPUT_FILE = "/home/mariya/Data/diagzone/comprehensive_journals.txt"
 
 
 def main():
@@ -29,10 +29,12 @@ def main():
         print("\nUsage: python concatenate.py <input_dir> [output_file]")
         sys.exit(1)
 
-    # Find all markdown files
+    # Find all markdown and text files
     md_files = sorted(input_dir.glob("*.md"))
-    if not md_files:
-        print(f"No .md files found in {input_dir}")
+    txt_files = sorted(input_dir.glob("*.txt"))
+    all_files = sorted(md_files + txt_files, key=lambda f: f.name)
+    if not all_files:
+        print(f"No .md or .txt files found in {input_dir}")
         sys.exit(1)
 
     print("=" * 60)
@@ -40,17 +42,17 @@ def main():
     print("=" * 60)
     print(f"\nInput:  {input_dir}")
     print(f"Output: {output_file}")
-    print(f"Files:  {len(md_files)}")
+    print(f"Files:  {len(all_files)}")
 
     # Read and concatenate
     contents = []
-    for md_file in md_files:
+    for file in all_files:
         try:
-            text = md_file.read_text(encoding="utf-8")
+            text = file.read_text(encoding="utf-8")
             contents.append(text)
-            print(f"  ✓ {md_file.name}")
+            print(f"  ✓ {file.name}")
         except Exception as e:
-            print(f"  ✗ {md_file.name}: {e}")
+            print(f"  ✗ {file.name}: {e}")
 
     # Join with two newlines
     combined = "\n\n".join(contents)
